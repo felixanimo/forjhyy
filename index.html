@@ -6,7 +6,7 @@
 <title>Hi, Jhy!</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Great+Vibes&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Cormorant+Garamond:ital,wght@1,600&display=swap" rel="stylesheet">
 <style>
   * { box-sizing: border-box; }
   html, body { min-height: 100%; margin: 0; }
@@ -20,14 +20,53 @@
   canvas { display:block; width:100%; height:auto; background:#000;
     transition:opacity .6s cubic-bezier(.5,0,1,1), transform .6s cubic-bezier(.5,0,1,1); }
   canvas.out { opacity:0; transform:translateY(10px) scale(.97); }
-  .hint { font:12px "Courier New",monospace; color:#7a7a7a; margin-top:8px; letter-spacing:.08em;
+  .hint { font:12px "Courier New",monospace; color:#7a7a7a; margin-top:34px; padding-bottom:6px; letter-spacing:.08em;
     opacity:0; transition:opacity 1s cubic-bezier(.16,1,.3,1); }
   .hint.show { opacity:1; }
+
+  /* ---------- question pages (DOM layer on top of the ASCII canvas) ---------- */
+  .stage { position:relative; container-type:inline-size; }
+  .qwrap { position:absolute; inset:19% 7% 6% 7%; margin:0; perspective:1400px;
+    font-size:clamp(12.5px, 2.6vw, 19px); font-size:clamp(12.5px, 3.1cqw, 19px); }
+  .sheet { position:absolute; inset:0; display:flex; flex-direction:column; gap:.9em; overflow-y:auto; scrollbar-width:none;
+    transform-origin:left center; backface-visibility:hidden; opacity:0; pointer-events:none;
+    transition:transform .9s cubic-bezier(.5,0,1,1), opacity .6s cubic-bezier(.5,0,1,1) .3s; }
+  .sheet::-webkit-scrollbar { display:none; }
+  .sheet.on { opacity:1; transform:none; pointer-events:auto; z-index:2;
+    transition:transform .9s cubic-bezier(.16,1,.3,1), opacity .8s cubic-bezier(.16,1,.3,1) .25s; }
+  .sheet.gone { opacity:0; transform:rotateY(-100deg); z-index:3; }
+  .sheet.pre { opacity:0; z-index:1; }
+  .hd { font:.74em "Courier New",monospace; letter-spacing:.22em; color:#e8a0bf; text-align:center; }
+  .hd b { font-weight:400; color:#8a6a7a; margin-left:.6em; }
+  .hd::after { content:"-~-~-~-  *  -~-~-~-"; display:block; margin-top:.5em; color:#6f4a5c; letter-spacing:.18em; }
+  .qs { flex:1; display:flex; flex-direction:column; justify-content:space-evenly; gap:.7em; }
+  .q { display:block; text-align:left; }
+  .t { display:block; font:italic 600 1.18em/1.25 "Cormorant Garamond", Georgia, serif; color:#ffe3ee; }
+  .n { font:normal .6em "Courier New",monospace; color:#e8a0bf; margin-right:.9em; letter-spacing:.1em; vertical-align:.15em; }
+  .f { display:flex; align-items:center; margin-top:.35em; border-bottom:1px dashed #b8708f; transition:border-color .3s, box-shadow .3s; }
+  .f::before { content:">"; font:1em "Courier New",monospace; color:#e8a0bf; margin:0 .6em 0 .15em; }
+  .f input { flex:1; min-width:0; background:transparent; border:0; border-radius:0;
+    color:#ffe3ee; caret-color:#ff9fc2; font:max(16px,1em) "Courier New",monospace; padding:.4em .1em; outline:none; }
+  .f input::placeholder { color:#5a4450; }
+  .f:focus-within { border-bottom:1px solid #ff9fc2; box-shadow:0 8px 14px -10px rgba(255,159,194,.8); }
+  .chips { display:block; margin:.15em 0 0 1.5em; }
+  .chips button, .btn { background:none; border:0; cursor:pointer; font:.82em "Courier New",monospace; letter-spacing:.08em; color:#b87a98; padding:.3em .3em; transition:color .3s; }
+  .chips button:hover, .btn:hover { color:#fff; }
+  .btn { color:#ffc2dc; font-size:.95em; }
+  .btn:disabled { opacity:.5; cursor:default; }
+  .nav { display:flex; justify-content:space-between; align-items:center; margin-top:auto; padding-top:.3em; }
+  .status { font:.8em "Courier New",monospace; color:#ffc2dc; text-align:center; min-height:1.3em; }
+  .ty { margin:auto 0; text-align:center; text-shadow:0 0 8px #000, 0 0 16px #000, 0 0 26px #000; }
+  .ty .big { font:400 3.4em/1.1 "Great Vibes","Brush Script MT",cursive; color:#ffc2dc; text-shadow:0 0 18px rgba(255,160,200,.4); }
+  .ty p { font:italic 600 1.2em "Cormorant Garamond",Georgia,serif; color:#ffe3ee; margin:.6em 0 1.4em; }
 </style>
 </head>
 <body>
 <main class="card" id="card">
-  <canvas id="cv" aria-label="An ASCII art book that opens to a bouquet of lilies"></canvas>
+  <div class="stage" id="stage">
+    <canvas id="cv" aria-label="An ASCII art book that opens to a bouquet of lilies"></canvas>
+    <form class="qwrap" id="qform" autocomplete="off" novalidate></form>
+  </div>
   <div class="hint" id="hint">[ click the book to open ]</div>
 </main>
 
@@ -339,30 +378,215 @@ function render(tn) {                      // tn = seconds since the book was cl
   toAscii();
 }
 
-/* ---------- flow: closed book -> click -> turn -> bloom -> click -> close ---------- */
+/* ---------- page 2: the bouquet page turns, revealing the poem ---------- */
+const FT2 = 2.3, T2 = 7.7, sm = v => v * v * (3 - 2 * v);
+const FRONT = document.createElement("canvas"); FRONT.width = SW; FRONT.height = SH;
+const BACKF = document.createElement("canvas"); BACKF.width = SW; BACKF.height = SH;
+(() => { const x = BACKF.getContext("2d"); x.fillStyle = "#33271f"; x.fillRect(0, 0, SW, SH);
+  for (let i = 0; i < 900; i++) { x.fillStyle = "rgba(0,0,0," + (.08 + rnd() * .12) + ")"; x.fillRect(rnd() * SW, rnd() * SH, 1 + rnd() * 2, 1 + rnd() * 2); }
+  x.strokeStyle = "#6a5440"; x.lineWidth = 2; x.strokeRect(50, 50, SW - 100, SH - 100); })();
+const snap = () => FRONT.getContext("2d").drawImage(sc, 0, 0);       // freeze the finished bouquet page
+function flipPage(th, front) {                                               // whole page swings away to the left (pivot = left edge)
+  const c = Math.cos(th), s = Math.sin(th), N = 56, face = th < Math.PI / 2 ? front : BACKF, px = SW * .5 * th / Math.PI;
+  const al = 1 - cl((th - .66 * Math.PI) / (.3 * Math.PI)); if (al <= 0) return;
+  g.save(); g.globalAlpha = al;
+  for (let i = 0; i < N; i++) {
+    const u0 = i / N, u1 = (i + 1) / N, xa = px + SW * u0 * c, xb = px + SW * u1 * c;
+    const x = Math.min(xa, xb), w = Math.abs(xb - xa) + .8;
+    const h = SH * (1 + .09 * s * (u0 + u1) / 2), y = SH / 2 - h / 2;
+    g.drawImage(face, u0 * SW, 0, SW / N + 1, SH, x, y, w, h);
+    g.fillStyle = "rgba(0,0,0," + (.5 * s * s) + ")"; g.fillRect(x, y, w, h);
+  }
+  g.restore();
+}
+const EMB = { u: 1, bs: 0, bd: 1.8, s: 96, c: "star", p2: { x: 375, y: 150 }, tang: 0, r0: .1,
+  jit: [0, 0, 0, 0, 0, 0], spots: Array.from({ length: 14 }, () => [(rnd() - .5) * .8, .1 + rnd() * .5, .8 + rnd() * .7]) };
+const POEM = [
+  ["Alam kong medyo biglaan ito,", "Ngunit may munting bagay akong inihanda para sa’yo.", "Nais ko lamang na mas makilala ka,", "At malaman ang mga bagay na nagpapasaya sa’yo tuwina."],
+  ["Mga paborito mong awit at kulay,", "Mga munting bagay na nagbibigay-saysay.", "Walang kailangang madaliin o pilitin,", "Sagutan mo lamang kung iyong nanaisin."],
+  ["Sa bawat tanong na iyong sasagutan,", "May bagong bagay akong iyong matutuklasan.", "At sa simpleng paraang aking ginawa,", "Sana’y kahit kaunti, mapangiti kita."]
+];
+function drawPoem(t) {                     // real, readable text, centred stanza by stanza
+  ctx.save(); ctx.textAlign = "center"; ctx.fillStyle = "#ffe3ee";
+  ctx.font = 'italic 600 25px "Cormorant Garamond", Georgia, serif';
+  let y = 320, n = 0;
+  POEM.forEach((st, si) => {
+    st.forEach(line => {
+      const a = easeOut(cl((t - 1.9 - n * .32 - si * .25) / .9)); n++;
+      if (a > 0) { ctx.globalAlpha = a; ctx.fillText(line, SW / 2, y + (1 - a) * 8, 680); }
+      y += 38;
+    });
+    y += 30;
+  });
+  const b = easeOut(cl((t - 6.3) / 1.2));
+  if (b > 0) { ctx.globalAlpha = b * .8; ctx.fillStyle = "#e8a0bf"; ctx.font = 'bold 15px "Courier New", monospace'; ctx.fillText("-=-=-=-=-   *   -=-=-=-=-", SW / 2, y + 8); }
+  ctx.restore();
+}
+function render2(t) {                      // t = seconds since the page-turn click
+  g.fillStyle = "#000"; g.fillRect(0, 0, SW, SH);
+  if (t > 1.9) flower(EMB, t - 1.9);          // a lily blooms above the poem
+  flipPage(Math.PI * sm(cl(t / FT2)), FRONT);
+  toAscii(); drawPoem(t);
+}
+
+/* ---------- page 3+: questions (answers are sent through Formspree) ---------- */
+const FORMSPREE_URL = "https://formspree.io/f/xnpdyknd";   // <- paste your own Formspree form URL here
+const QS = [
+  ["Favorite color", "Favorite color?"], ["Favorite flower", "Favorite flower?"],
+  ["Favorite song of all time", "Favorite song of all time?"], ["Favorite artist", "Favorite artist?"],
+  ["Favorite comfort food", "Favorite comfort food?"], ["Coffee or matcha", "Coffee or matcha?", ["coffee", "matcha"]],
+  ["Favorite movie", "Favorite movie?"], ["Beach or mountains", "Beach or mountains?", ["beach", "mountains"]],
+  ["Somewhere you always wanted to go", "Where\u2019s somewhere you always wanted to go?"],
+  ["Something that instantly makes you happy", "What\u2019s something that instantly makes you happy?"],
+  ["Something you always wanted to try", "What\u2019s something you\u2019ve always wanted to try?"]
+];
+const PAGES = [QS.slice(0, 4), QS.slice(4, 8), QS.slice(8)];
+const POEMF = document.createElement("canvas"); POEMF.width = SW; POEMF.height = SH;
+const EMB2 = Object.assign({}, EMB, { s: 74, c: "starB", p2: { x: 375, y: 104 } });
+const TQ = 5.6;
+const VINE = (side, y) => { const x = 40 + 24 * Math.sin((880 - y) / 92 + (side ? 1.7 : 0)); return side ? SW - x : x; };
+const QLEAVES = Array.from({ length: 16 }, (_, k) => { const side = k % 2, y = 845 - Math.floor(k / 2) * 78;
+  return { x: VINE(side, y), y, a: -Math.PI / 2 + (side ? -1 : 1) * (.75 + rnd() * .3), L: 62 + rnd() * 28, w: 11 + rnd() * 4, bend: (rnd() - .5) * 14, d: .35 + Math.floor(k / 2) * .28 }; });
+const mkLily = (x, y, s, c, bs) => ({ u: 1, bs, bd: 2, s, c, p2: { x, y }, tang: 0, r0: (rnd() - .5) * 1.2, jit: [0, 0, 0, 0, 0, 0],
+  spots: Array.from({ length: 14 }, () => [(rnd() - .5) * .8, .1 + rnd() * .5, .8 + rnd() * .7]) });
+const CORNER = [mkLily(48, 868, 66, "star", 2.6), mkLily(702, 872, 62, "starC", 3.0)];
+function qdeco(t) {                        // faint vines, leaves and corner lilies behind the questions
+  const u = easeOut(cl((t - 1.9) / 2.8));
+  [0, 1].forEach(side => {
+    const top = 880 - 640 * u; g.lineCap = "round"; g.beginPath();
+    for (let y = 880; y >= top; y -= 8) { const x = VINE(side, y); y === 880 ? g.moveTo(x, y) : g.lineTo(x, y); }
+    g.strokeStyle = "#2f9a40"; g.lineWidth = 5; g.stroke(); g.strokeStyle = "#8fe58c"; g.lineWidth = 1.5; g.stroke();
+  });
+  QLEAVES.forEach(l => leaf(l, easeOut(cl((t - 1.9 - l.d) / 1.3))));
+  CORNER.forEach(f => flower(f, t));
+  g.fillStyle = "rgba(0,0,0,.52)"; g.fillRect(0, 0, SW, SH);   // keep it faint so the questions stay readable
+}
+function renderQ(t) {                      // poem page turns away; vines grow and a lily blooms behind the questions
+  g.fillStyle = "#000"; g.fillRect(0, 0, SW, SH);
+  qdeco(t);
+  if (t > 1.9) flower(EMB2, t - 1.9);
+  flipPage(Math.PI * sm(cl(t / FT2)), POEMF);
+  toAscii();
+}
+const PET = Array.from({ length: 42 }, () => ({ x: rnd() * SW, y0: rnd() * (SH + 80), spd: 26 + rnd() * 34, sw: .5 + rnd() * .7, ph: rnd() * 6.28,
+  rs: .6 + rnd() * 1.2, s: 15 + rnd() * 14, c: ["#ff8fb8", "#ffc2dc", "#f06a9a", "#ffe0ee"][(rnd() * 4) | 0] }));
+function renderThanks(ms) {               // thank-you page: petals drift down over the faint vines
+  const t = ms / 1000;
+  g.fillStyle = "#000"; g.fillRect(0, 0, SW, SH); qdeco(99);
+  PET.forEach(p => {
+    const y = (p.y0 + t * p.spd) % (SH + 80) - 40, x = p.x + Math.sin(t * p.sw + p.ph) * 38;
+    g.save(); g.translate(x, y); g.rotate(Math.sin(t * p.rs + p.ph) * 1.2); g.scale(1, .7 + .3 * Math.cos(t * p.rs * 1.3 + p.ph));
+    g.fillStyle = p.c; g.beginPath(); g.moveTo(0, -p.s);
+    g.bezierCurveTo(p.s * .9, -p.s * .4, p.s * .7, p.s * .6, 0, p.s); g.bezierCurveTo(-p.s * .7, p.s * .6, -p.s * .9, -p.s * .4, 0, -p.s); g.fill(); g.restore();
+  });
+  toAscii();
+}
+let traf = 0;
+function startThanks() {
+  cancelAnimationFrame(traf);
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { renderThanks(0); return; }
+  let last = 0; const step = now => { if (now - last >= 42) { last = now; renderThanks(now); } traf = requestAnimationFrame(step); };
+  traf = requestAnimationFrame(step);
+}
+const stopThanks = () => cancelAnimationFrame(traf);
+let sheets = [], cur = -1, sending = false;
+function showPage(i) { cur = i; i === PAGES.length ? startThanks() : stopThanks(); sheets.forEach((s, k) => { s.className = "sheet " + (k === i ? "on" : k < i ? "gone" : "pre"); }); }
+function buildQuestions() {
+  const form = document.getElementById("qform"); let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("jhy-answers") || "{}"); } catch (e) {}
+  let num = 0;
+  sheets = PAGES.map((pg, pi) => {
+    const s = document.createElement("section"); s.className = "sheet pre";
+    s.innerHTML = '<div class="hd">~ mga tanong ~<b>' + (pi + 1) + "/" + PAGES.length + "</b></div><div class=\"qs\">" +
+      pg.map(q => { num++;
+        return '<label class="q"><span class="t"><i class="n">' + String(num).padStart(2, "0") + "</i>" + q[1] + "</span>" +
+          '<span class="f"><input type="text" name="' + q[0] + '" maxlength="300" placeholder="\u2026" value="' + (saved[q[0]] || "").replace(/"/g, "&quot;") + '"></span>' +
+          (q[2] ? '<span class="chips">' + q[2].map(c => '<button type="button" data-v="' + c + '">[ ' + c + " ]</button>").join("") + "</span>" : "") + "</label>"; }).join("") + "</div>" +
+      '<div class="nav">' + (pi ? '<button type="button" class="btn" data-go="-1">[ &lt; back ]</button>' : "<span></span>") +
+      (pi < PAGES.length - 1 ? '<button type="button" class="btn" data-go="1">[ next &gt; ]</button>' : '<button type="button" class="btn" id="send">[ send &lt;3 ]</button>') + "</div>" +
+      (pi === PAGES.length - 1 ? '<div class="status" id="status" role="status"></div>' : "");
+    form.appendChild(s); return s;
+  });
+  const ty = document.createElement("section"); ty.className = "sheet pre";
+  ty.innerHTML = '<div class="ty"><div class="big">Maraming salamat!</div><p>Natanggap ko na ang iyong mga sagot.</p><button type="button" class="btn" id="closeBtn">[ close the book ]</button></div>';
+  form.appendChild(ty); sheets.push(ty);
+  const hp = document.createElement("input"); hp.type = "text"; hp.name = "_gotcha"; hp.tabIndex = -1; hp.autocomplete = "off"; hp.style.display = "none"; form.appendChild(hp);
+
+  form.addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.go) showPage(cur + +b.dataset.go);
+    else if (b.dataset.v) { const inp = b.closest("label").querySelector("input"); inp.value = b.dataset.v; inp.dispatchEvent(new Event("input", { bubbles: true })); }
+    else if (b.id === "send") send();
+    else if (b.id === "closeBtn") closeBook();
+  });
+  form.addEventListener("keydown", e => {            // Enter = next box / next page (never an accidental submit)
+    if (e.key !== "Enter") return; e.preventDefault();
+    const ins = [...sheets[cur].querySelectorAll("input")], k = ins.indexOf(e.target);
+    if (k >= 0 && k < ins.length - 1) ins[k + 1].focus(); else if (cur < PAGES.length - 1) showPage(cur + 1);
+  });
+  form.addEventListener("input", () => {
+    const o = {}; form.querySelectorAll("input[name]").forEach(i => { if (i.name[0] !== "_") o[i.name] = i.value; });
+    try { localStorage.setItem("jhy-answers", JSON.stringify(o)); } catch (e) {}
+  });
+  form.addEventListener("submit", e => e.preventDefault());
+}
+async function send() {
+  if (sending) return; sending = true;
+  const st = document.getElementById("status"), btn = document.getElementById("send");
+  btn.disabled = true; st.textContent = "sending...";
+  try {
+    const fd = new FormData(document.getElementById("qform")); fd.append("_subject", "Jhy\u2019s answers");
+    const r = await fetch(FORMSPREE_URL, { method: "POST", body: fd, headers: { Accept: "application/json" } });
+    if (r.ok) { try { localStorage.removeItem("jhy-answers"); } catch (e) {} st.textContent = ""; showPage(PAGES.length); }
+    else st.textContent = "Oops, hindi naipadala. Pakisubukan muli.";
+  } catch (e) { st.textContent = "Oops, walang koneksyon. Pakisubukan muli."; }
+  sending = false; btn.disabled = false;
+}
+
+/* ---------- flow: closed book -> bouquet page -> poem page -> close ---------- */
 const hint = document.getElementById("hint");
-let state = "closed", busy = false, raf, start, last = 0;
-const setHint = (txt) => { hint.textContent = txt; hint.classList.add("show"); };
-function tick(now) {
-  const t = (now - start) / 1000;
-  if (now - last >= 33) { last = now; render(Math.min(t, T)); }
-  if (t >= T) { render(T); state = "done"; busy = false; setTimeout(() => setHint("[ click to close the book ]"), 800); return; }
-  raf = requestAnimationFrame(tick);
+let state = "closed", busy = false, raf;
+const setHint = txt => { hint.textContent = txt; hint.classList.add("show"); };
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+function run(dur, fn, done) {
+  busy = true; hint.classList.remove("show");
+  if (still()) { fn(dur); done(); return; }
+  const start = performance.now(); let last = 0;
+  const step = now => {
+    const t = (now - start) / 1000;
+    if (now - last >= 33) { last = now; fn(Math.min(t, dur)); }
+    if (t >= dur) { fn(dur); done(); return; }
+    raf = requestAnimationFrame(step);
+  };
+  raf = requestAnimationFrame(step);
 }
 function openBook() {
-  busy = true; hint.classList.remove("show");
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { render(T); state = "done"; busy = false; setHint("[ click to close the book ]"); return; }
-  start = performance.now(); last = 0; raf = requestAnimationFrame(tick);
+  run(T, render, () => { snap(); state = "done"; busy = false; setTimeout(() => setHint("[ click to turn the page ]"), 800); });
+}
+function turnPage() {
+  run(T2, render2, () => { state = "poem"; busy = false; setTimeout(() => setHint("[ click to continue ]"), 800); });
+}
+function turnToQ() {
+  POEMF.getContext("2d").drawImage(cv, 0, 0, SW, SH);             // freeze the poem page, then turn it
+  state = "q"; setTimeout(() => { if (state === "q") showPage(0); }, 1900);
+  run(TQ, renderQ, () => { busy = false; });
 }
 function closeBook() {
+  stopThanks(); sheets.forEach(s => { s.className = "sheet pre"; }); cur = -1;
   busy = true; hint.classList.remove("show"); cv.classList.add("out");
   setTimeout(() => { render(0); cv.classList.remove("out"); state = "closed"; busy = false; setHint("[ click the book to open ]"); }, 650);
 }
 document.getElementById("card").addEventListener("click", () => {
-  if (busy) return; state === "closed" ? openBook() : closeBook();
+  if (busy || state === "q") return;
+  state === "closed" ? openBook() : state === "done" ? turnPage() : turnToQ();
 });
-(document.fonts ? document.fonts.load('128px "Great Vibes"', "Hi, Jhy!") : Promise.resolve())
-  .catch(() => {}).then(() => { render(0); setTimeout(() => setHint("[ click the book to open ]"), 600); });
+(document.fonts ? Promise.all([document.fonts.load('128px "Great Vibes"', "Hi, Jhy!"), document.fonts.load('italic 600 27px "Cormorant Garamond"', "Alam kong")]) : Promise.resolve())
+  .catch(() => {}).then(() => {
+    buildQuestions(); render(0);
+    const h = location.hash;                       // preview links: index.html#questions  /  index.html#thanks
+    if (h === "#questions" || h === "#thanks") { state = "q"; busy = false; renderQ(TQ); showPage(h === "#thanks" ? PAGES.length : 0); return; }
+    setTimeout(() => { if (state === "closed") setHint("[ click the book to open ]"); }, 600);
+  });
 </script>
 </body>
 </html>
