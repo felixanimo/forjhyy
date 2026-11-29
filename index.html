@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hi, Jhy!</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Great+Vibes&display=swap" rel="stylesheet">
+<style>
+  :root { --gold:#e8c27a; --pink:#ffb3d1; --white:#fff1f7; --orange:#ffc48a; --leaf:#5fbf6a; --stem:#3f9e4d; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; align-items: center; justify-content: center;
+    background: #0b0b0b; color: #fff; padding: 16px;
+  }
+  .card {
+    background: #000;
+    border: 3px double var(--gold);
+    outline: 1px solid rgba(232,194,122,.35); outline-offset: 6px;
+    border-radius: 4px;
+    box-shadow: 0 0 40px rgba(255,179,209,.12);
+    padding: clamp(14px, 3vw, 28px) clamp(16px, 4vw, 40px);
+    text-align: center; cursor: pointer; max-width: 100%;
+  }
+  pre {
+    margin: 0 auto; display: inline-block; text-align: left;
+    font-family: "Courier New", Courier, monospace; font-weight: 700;
+    font-size: min(15px, 2.9vw); line-height: 1.05; white-space: pre; color: transparent;
+  }
+  .g { color: var(--stem); } .l { color: var(--leaf); } .y { color: var(--gold); }
+  .p1 { color: var(--white); } .p2 { color: var(--pink); } .p3 { color: var(--orange); }
+  .r { color: var(--pink); }
+  h1 {
+    font-family: "Great Vibes", "Brush Script MT", cursive; font-weight: 400;
+    font-size: clamp(2.6rem, 9vw, 4.2rem); margin: .2em 0 0; color: var(--pink);
+    text-shadow: 0 0 18px rgba(255,179,209,.45);
+    opacity: 0; transform: translateY(8px); transition: opacity 1.4s ease, transform 1.4s ease;
+  }
+  h1.show { opacity: 1; transform: none; }
+  .hint { font: 11px "Courier New", monospace; color: #555; margin-top: 8px; opacity: 0; transition: opacity 1s; }
+  .hint.show { opacity: 1; }
+</style>
+</head>
+<body>
+<main class="card" id="card" title="Click to replay">
+  <pre id="art" aria-label="ASCII art bouquet of lilies"></pre>
+  <h1 id="hi">Hi, Jhy!</h1>
+  <div class="hint" id="hint">click to replay</div>
+</main>
+
+<script>
+const W = 45, H = 24, BASE = { x: 22, y: 23 };
+// lily sprites: bud -> opening -> full bloom (13 wide, stem at column 6)
+const SPR = [
+  ["      ,      ", "     /|\\     ", "     \\|/     "],
+  ["    \\ | /    ", "   .-\\|/-.   ", "   `-(*)-'   ", "      V      "],
+  ["  \\   |   /  ", "-.. \\ | / ..-", "  `-.\\|/.-'  ", "   .-(*)-.   ", "    `-V-'    "]
+];
+const FLOWERS = [
+  { x: 22, y: 6,  c: "p1" },
+  { x: 8,  y: 11, c: "p2" },
+  { x: 36, y: 11, c: "p3" }
+];
+const LEAVES = [
+  { x: 23, y: 17, t: "`-.__", k: "l" },
+  { x: 16, y: 17, t: "__.-'", k: "l" },
+  { x: 18, y: 21, t: "<~~(@)~~>", k: "r" },
+  { x: 20, y: 22, t: "/ | \\", k: "r" }
+];
+
+// Build stem cells (from each flower down to the shared base)
+const stems = [];
+FLOWERS.forEach(f => {
+  const x0 = f.x, y0 = f.y + 1, dx = BASE.x - x0, dy = BASE.y - y0;
+  const n = Math.max(Math.abs(dx), Math.abs(dy));
+  for (let i = 0; i <= n; i++) {
+    const x = Math.round(x0 + dx * i / n), y = Math.round(y0 + dy * i / n);
+    const ch = dx === 0 ? "|" : (dx > 0 ? "\\" : "/");
+    stems.push({ x, y, ch, d: Math.hypot(x - BASE.x, y - BASE.y) });
+  }
+});
+stems.sort((a, b) => a.d - b.d);
+
+const state = { stems: 0, leaves: false, fl: [-1, -1, -1] };
+const art = document.getElementById("art");
+const esc = c => c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === "&" ? "&amp;" : c;
+
+function render() {
+  const g = Array.from({ length: H }, () => Array(W).fill(null));
+  const put = (x, y, ch, k) => { if (ch !== " " && x >= 0 && x < W && y >= 0 && y < H) g[y][x] = { ch, k }; };
+  for (let i = 0; i < state.stems; i++) put(stems[i].x, stems[i].y, stems[i].ch, "g");
+  if (state.leaves) LEAVES.forEach(l => [...l.t].forEach((ch, i) => put(l.x + i, l.y, ch, l.k)));
+  FLOWERS.forEach((f, i) => {
+    const s = state.fl[i]; if (s < 0) return;
+    const rows = SPR[s], top = f.y - rows.length + 1;
+    rows.forEach((row, r) => [...row].forEach((ch, c) => {
+      const k = (ch === "*" || ch === ",") ? "y" : ch === "V" ? "g" : f.c;
+      put(f.x - 6 + c, top + r, ch, k);
+    }));
+  });
+  art.innerHTML = g.map(row => row.map(c => c ? `<span class="${c.k}">${esc(c.ch)}</span>` : " ").join("")).join("\n");
+  art.style.color = "inherit";
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let run = 0;
+async function play() {
+  const id = ++run;
+  const hi = document.getElementById("hi"), hint = document.getElementById("hint");
+  hi.classList.remove("show"); hint.classList.remove("show");
+  Object.assign(state, { stems: 0, leaves: false, fl: [-1, -1, -1] });
+  render();
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const t = ms => reduce ? 0 : ms;
+
+  await sleep(t(500));
+  while (state.stems < stems.length) {            // 1. stems grow up from the base
+    if (id !== run) return;
+    state.stems = Math.min(stems.length, state.stems + 2); render(); await sleep(t(40));
+  }
+  await sleep(t(250)); state.leaves = true; render();   // 2. leaves + ribbon
+  await sleep(t(500));
+  for (const stage of [0, 1, 2]) {                // 3. lilies bloom, staggered
+    for (let i = 0; i < FLOWERS.length; i++) {
+      if (id !== run) return;
+      state.fl[i] = stage; render(); await sleep(t(stage === 2 ? 450 : 300));
+    }
+    await sleep(t(350));
+  }
+  if (id !== run) return;
+  hi.classList.add("show");                       // 4. greeting
+  await sleep(t(1200)); hint.classList.add("show");
+}
+document.getElementById("card").addEventListener("click", play);
+play();
+</script>
+</body>
+</html>
