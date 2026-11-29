@@ -8,133 +8,361 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&display=swap" rel="stylesheet">
 <style>
-  :root { --gold:#e8c27a; --pink:#ffb3d1; --white:#fff1f7; --orange:#ffc48a; --leaf:#5fbf6a; --stem:#3f9e4d; }
   * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; }
-  body {
-    display: flex; align-items: center; justify-content: center;
-    background: #0b0b0b; color: #fff; padding: 16px;
-  }
+  html, body { min-height: 100%; margin: 0; }
+  body { display:flex; align-items:center; justify-content:center; background:#050505; padding:12px; min-height:100vh; }
   .card {
-    background: #000;
-    border: 3px double var(--gold);
-    outline: 1px solid rgba(232,194,122,.35); outline-offset: 6px;
-    border-radius: 4px;
-    box-shadow: 0 0 40px rgba(255,179,209,.12);
-    padding: clamp(14px, 3vw, 28px) clamp(16px, 4vw, 40px);
-    text-align: center; cursor: pointer; max-width: 100%;
+    background:#000; text-align:center; cursor:pointer; padding:clamp(8px,2vw,20px);
+    width:min(100%, 680px, calc((100vh - 70px) * .82));
+    animation:pop 1.1s cubic-bezier(.16,1,.3,1) both; -webkit-tap-highlight-color:transparent;
   }
-  pre {
-    margin: 0 auto; display: inline-block; text-align: left;
-    font-family: "Courier New", Courier, monospace; font-weight: 700;
-    font-size: min(15px, 2.9vw); line-height: 1.05; white-space: pre; color: transparent;
-  }
-  .g { color: var(--stem); } .l { color: var(--leaf); } .y { color: var(--gold); }
-  .p1 { color: var(--white); } .p2 { color: var(--pink); } .p3 { color: var(--orange); }
-  .r { color: var(--pink); }
-  h1 {
-    font-family: "Great Vibes", "Brush Script MT", cursive; font-weight: 400;
-    font-size: clamp(2.6rem, 9vw, 4.2rem); margin: .2em 0 0; color: var(--pink);
-    text-shadow: 0 0 18px rgba(255,179,209,.45);
-    opacity: 0; transform: translateY(8px); transition: opacity 1.4s ease, transform 1.4s ease;
-  }
-  h1.show { opacity: 1; transform: none; }
-  .hint { font: 11px "Courier New", monospace; color: #555; margin-top: 8px; opacity: 0; transition: opacity 1s; }
-  .hint.show { opacity: 1; }
+  @keyframes pop { from { opacity:0; transform:translateY(28px) scale(.93); } to { opacity:1; transform:none; } }
+  canvas { display:block; width:100%; height:auto; background:#000;
+    transition:opacity .6s cubic-bezier(.5,0,1,1), transform .6s cubic-bezier(.5,0,1,1); }
+  canvas.out { opacity:0; transform:translateY(10px) scale(.97); }
+  .hint { font:12px "Courier New",monospace; color:#7a7a7a; margin-top:8px; letter-spacing:.08em;
+    opacity:0; transition:opacity 1s cubic-bezier(.16,1,.3,1); }
+  .hint.show { opacity:1; }
 </style>
 </head>
 <body>
-<main class="card" id="card" title="Click to replay">
-  <pre id="art" aria-label="ASCII art bouquet of lilies"></pre>
-  <h1 id="hi">Hi, Jhy!</h1>
-  <div class="hint" id="hint">click to replay</div>
+<main class="card" id="card">
+  <canvas id="cv" aria-label="An ASCII art book that opens to a bouquet of lilies"></canvas>
+  <div class="hint" id="hint">[ click the book to open ]</div>
 </main>
 
 <script>
-const W = 45, H = 24, BASE = { x: 22, y: 23 };
-// lily sprites: bud -> opening -> full bloom (13 wide, stem at column 6)
-const SPR = [
-  ["      ,      ", "     /|\\     ", "     \\|/     "],
-  ["    \\ | /    ", "   .-\\|/-.   ", "   `-(*)-'   ", "      V      "],
-  ["  \\   |   /  ", "-.. \\ | / ..-", "  `-.\\|/.-'  ", "   .-(*)-.   ", "    `-V-'    "]
-];
-const FLOWERS = [
-  { x: 22, y: 6,  c: "p1" },
-  { x: 8,  y: 11, c: "p2" },
-  { x: 36, y: 11, c: "p3" }
-];
-const LEAVES = [
-  { x: 23, y: 17, t: "`-.__", k: "l" },
-  { x: 16, y: 17, t: "__.-'", k: "l" },
-  { x: 18, y: 21, t: "<~~(@)~~>", k: "r" },
-  { x: 20, y: 22, t: "/ | \\", k: "r" }
-];
+/* Everything (book, flowers, text) is painted on a hidden canvas, then converted every
+   frame into coloured ASCII characters: character = brightness, colour = pixel colour. */
+const SW = 750, SH = 912, CW = 5, CH = 8, COLS = SW / CW, ROWS = SH / CH, DPR = 2;
+const FT = 1.9, T = FT + 8.6;                 // book-turn time, total time
+const PX = 55, PY = 96, PW = 640, PH = 720;   // book / page rectangle
+const RAMP = " .,:;ilI!+=tfjxXO0#%@";
 
-// Build stem cells (from each flower down to the shared base)
-const stems = [];
-FLOWERS.forEach(f => {
-  const x0 = f.x, y0 = f.y + 1, dx = BASE.x - x0, dy = BASE.y - y0;
-  const n = Math.max(Math.abs(dx), Math.abs(dy));
-  for (let i = 0; i <= n; i++) {
-    const x = Math.round(x0 + dx * i / n), y = Math.round(y0 + dy * i / n);
-    const ch = dx === 0 ? "|" : (dx > 0 ? "\\" : "/");
-    stems.push({ x, y, ch, d: Math.hypot(x - BASE.x, y - BASE.y) });
-  }
+const sc = document.createElement("canvas"); sc.width = SW; sc.height = SH;
+let g = sc.getContext("2d", { willReadFrequently: true });
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+cv.width = SW * DPR; cv.height = SH * DPR; ctx.scale(DPR, DPR);
+
+let sd = 11;
+const rnd = () => { sd |= 0; sd = sd + 0x6D2B79F5 | 0; let t = Math.imul(sd ^ sd >>> 15, 1 | sd); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const cl = v => Math.max(0, Math.min(1, v));
+const ease = v => v < .5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2;   // cubic ease-in-out
+const easeOut = v => 1 - Math.pow(1 - v, 2.2);
+
+const PAL = {
+  red:    { tip:"#ff5a5a", mid:"#d4202e", th:"#7a0c14", rib:"#6a0a12", sp:"#4a050c" },
+  pink:   { tip:"#ffd6f2", mid:"#e866c8", th:"#a02a86", rib:"#8a1f70", sp:"#7a1a62" },
+  yellow: { tip:"#fff6a8", mid:"#f4c534", th:"#c98a10", rib:"#b07a10", sp:"#9a5a08" },
+  white:  { tip:"#ffffff", mid:"#f1e8da", th:"#c9d884", rib:"#b9b08c", sp:null },
+  maroon: { tip:"#d0527f", mid:"#8f2252", th:"#4a0a26", rib:"#3a081e", sp:"#2a0414" },
+  peach:  { tip:"#ffe6c8", mid:"#f2b47e", th:"#c46c3a", rib:"#a45a30", sp:"#a04a22" },
+  star:   { gc:"#9fc54a", th:"#b0175c", mid:"#e0336f", tip:"#f58aab", edge:"#ffe2ec", rib:"#ffc6d8", sp:"#7c0b42" },
+  starB:  { gc:"#a9cd55", th:"#c42a6c", mid:"#ec5f92", tip:"#f9b0c8", edge:"#fff0f5", rib:"#ffd6e4", sp:"#8c1450" },
+  starC:  { gc:"#94bb44", th:"#9a0f4c", mid:"#d02466", tip:"#ee7fa2", edge:"#ffdbe8", rib:"#ffb8cf", sp:"#6e0838" },
+  gold:   { tip:"#ffe9a8", mid:"#d9a53a", th:"#7a4a0c", rib:"#6a3e08", sp:null }
+};
+const BASE = { x: 375, y: 690 };
+const LILY = [
+  { x:380, y:100, s:100,  c:"starB" }, { x:195, y:205, s:120, c:"star"  },
+  { x:565, y:190, s:125, c:"starC" }, { x:370, y:275, s:160, c:"star"  },
+  { x:125, y:385, s:124, c:"starC" }, { x:615, y:385, s:130, c:"star"  },
+  { x:300, y:480, s:150, c:"starB" }, { x:490, y:490, s:118, c:"starC" }
+];
+const ROSE = [
+  { x:265, y:335, s:40, k:0 }, { x:470, y:365, s:44, k:1 }, { x:175, y:290, s:34, k:1 },
+  { x:520, y:285, s:36, k:0 }, { x:405, y:425, s:40, k:1 }, { x:205, y:440, s:36, k:0 },
+  { x:570, y:470, s:36, k:1 }, { x:330, y:165, s:32, k:0 }, { x:465, y:170, s:32, k:1 }
+];
+ROSE.forEach(r => r.rose = 1);
+const ALL = LILY.concat(ROSE);
+ALL.forEach((f, i) => {
+  const bx = BASE.x + (f.x - BASE.x) * .07;
+  f.p0 = { x: bx, y: BASE.y };
+  f.p1 = { x: bx + (f.x - bx) * .1 + (rnd() - .5) * 40, y: BASE.y + (f.y - BASE.y) * .55 };
+  f.p2 = { x: f.x, y: f.y };
+  f.tang = Math.atan2(f.p2.x - f.p1.x, -(f.p2.y - f.p1.y));
+  f.r0 = (rnd() - .5) * 1.2; f.rot = rnd() * 6.28;
+  f.jit = Array.from({ length: 6 }, () => (rnd() - .5) * .25);
+  f.spots = Array.from({ length: 16 }, () => [(rnd() - .5) * .8, .1 + rnd() * .5, .8 + rnd() * .7]);
+  f.d0 = i * 0.1; f.bs = f.rose ? 2.8 + ((i * 5) % 9) * .3 : 2.4 + ((i * 7) % 8) * .4; f.bd = f.rose ? 1.8 : 2.2;
 });
-stems.sort((a, b) => a.d - b.d);
-
-const state = { stems: 0, leaves: false, fl: [-1, -1, -1] };
-const art = document.getElementById("art");
-const esc = c => c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === "&" ? "&amp;" : c;
-
-function render() {
-  const g = Array.from({ length: H }, () => Array(W).fill(null));
-  const put = (x, y, ch, k) => { if (ch !== " " && x >= 0 && x < W && y >= 0 && y < H) g[y][x] = { ch, k }; };
-  for (let i = 0; i < state.stems; i++) put(stems[i].x, stems[i].y, stems[i].ch, "g");
-  if (state.leaves) LEAVES.forEach(l => [...l.t].forEach((ch, i) => put(l.x + i, l.y, ch, l.k)));
-  FLOWERS.forEach((f, i) => {
-    const s = state.fl[i]; if (s < 0) return;
-    const rows = SPR[s], top = f.y - rows.length + 1;
-    rows.forEach((row, r) => [...row].forEach((ch, c) => {
-      const k = (ch === "*" || ch === ",") ? "y" : ch === "V" ? "g" : f.c;
-      put(f.x - 6 + c, top + r, ch, k);
-    }));
-  });
-  art.innerHTML = g.map(row => row.map(c => c ? `<span class="${c.k}">${esc(c.ch)}</span>` : " ").join("")).join("\n");
-  art.style.color = "inherit";
-}
-
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-let run = 0;
-async function play() {
-  const id = ++run;
-  const hi = document.getElementById("hi"), hint = document.getElementById("hint");
-  hi.classList.remove("show"); hint.classList.remove("show");
-  Object.assign(state, { stems: 0, leaves: false, fl: [-1, -1, -1] });
-  render();
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const t = ms => reduce ? 0 : ms;
-
-  await sleep(t(500));
-  while (state.stems < stems.length) {            // 1. stems grow up from the base
-    if (id !== run) return;
-    state.stems = Math.min(stems.length, state.stems + 2); render(); await sleep(t(40));
-  }
-  await sleep(t(250)); state.leaves = true; render();   // 2. leaves + ribbon
-  await sleep(t(500));
-  for (const stage of [0, 1, 2]) {                // 3. lilies bloom, staggered
-    for (let i = 0; i < FLOWERS.length; i++) {
-      if (id !== run) return;
-      state.fl[i] = stage; render(); await sleep(t(stage === 2 ? 450 : 300));
+const ORDER = [...LILY].sort((a, b) => a.y - b.y);
+const LEAVES = Array.from({ length: 11 }, (_, k) => ({
+  x: BASE.x + (rnd() - .5) * 120, y: BASE.y - 170 - rnd() * 190,
+  a: -Math.PI / 2 + (k / 10 - .5) * 2.8 + (rnd() - .5) * .3,
+  L: 110 + rnd() * 80, w: 14 + rnd() * 8, bend: (rnd() - .5) * 26, d: .4 + k * .1
+}));
+/* baby's breath (bb), stock spikes (st), pale-pink astilbe plumes (pk): [x, y, kind, inFront] */
+function mkSmall(k) {
+  const segs = [], fl = [];
+  if (k === "bb") {
+    for (let i = 0; i < 6; i++) {
+      const a = rnd() * 6.28, L = 18 + rnd() * 24, ex = Math.cos(a) * L, ey = Math.sin(a) * L * .85; segs.push([0, 0, ex, ey]);
+      for (let j = 0; j < 3; j++) { const b = rnd() * 6.28, d = 3 + rnd() * 9;
+        fl.push([ex + Math.cos(b) * d, ey + Math.sin(b) * d, 3.6 + rnd() * 2.2, rnd()]); segs.push([ex, ey, ex + Math.cos(b) * d * .9, ey + Math.sin(b) * d * .9]); }
     }
-    await sleep(t(350));
+  } else if (k === "st") {
+    const a = -Math.PI / 2 + (rnd() - .5) * 1.4, L = 60, dx = Math.cos(a), dy = Math.sin(a); segs.push([0, 0, dx * L, dy * L]);
+    for (let i = 0; i < 8; i++) { const t = i / 7, sd2 = i % 2 ? 1 : -1; fl.push([dx * L * t - dy * sd2 * 5, dy * L * t + dx * sd2 * 5, 9.5 * (1 - .55 * t), rnd()]); }
+  } else {
+    const a = -Math.PI / 2 + (rnd() - .5) * .9, L = 56, dx = Math.cos(a), dy = Math.sin(a); segs.push([0, 0, dx * L, dy * L]);
+    for (let i = 1; i <= 7; i++) { const t = i / 7, bl = 18 * (1 - t * .55);
+      for (const sg of [-1, 1]) { const ba = a + sg * (.9 - .3 * t), ex = dx * L * t + Math.cos(ba) * bl, ey = dy * L * t + Math.sin(ba) * bl;
+        segs.push([dx * L * t, dy * L * t, ex, ey]);
+        for (let j = 0; j < 3; j++) fl.push([ex + (rnd() - .5) * 8, ey + (rnd() - .5) * 8, 3.6 + rnd() * 1.6, rnd()]); } }
   }
-  if (id !== run) return;
-  hi.classList.add("show");                       // 4. greeting
-  await sleep(t(1200)); hint.classList.add("show");
+  return { segs, fl };
 }
-document.getElementById("card").addEventListener("click", play);
-play();
+const SMALL = [
+  [250,395,"pk",1],[520,420,"pk",1],[190,300,"pk",0],[565,300,"pk",0]
+].map(([x, y, k, z], i) => Object.assign({ x, y, k, z, bs: 3.6 + ((i * 5) % 9) * .35 }, mkSmall(k)));
+const SPARK = Array.from({ length: 0 }, () => ({ x: rnd() * SW, y: rnd() * SH * .85, p: rnd() * 6 }));
+
+function qpt(f, t) {
+  const m = 1 - t;
+  return { x: m*m*f.p0.x + 2*m*t*f.p1.x + t*t*f.p2.x, y: m*m*f.p0.y + 2*m*t*f.p1.y + t*t*f.p2.y };
+}
+function stem(f, u) {
+  if (u <= 0) return;
+  g.lineCap = "round"; g.beginPath();
+  for (let i = 0; i <= 32; i++) { const p = qpt(f, u * i / 32); i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y); }
+  g.strokeStyle = "#2f9a40"; g.lineWidth = 5; g.stroke();
+  g.strokeStyle = "#8fe58c"; g.lineWidth = 1.6; g.stroke();
+}
+function leaf(l, gr) {
+  if (gr <= 0) return;
+  g.save(); g.translate(l.x, l.y); g.rotate(l.a + Math.PI / 2);
+  const L = l.L * gr, w = l.w * gr, b = l.bend * gr;
+  const gd = g.createLinearGradient(0, 0, 0, -L);
+  gd.addColorStop(0, "#1c6428"); gd.addColorStop(1, "#7be073");
+  g.fillStyle = gd; g.beginPath(); g.moveTo(0, 0);
+  g.bezierCurveTo(w * 1.3, -L * .3, w * .8 + b, -L * .8, b * 1.5, -L);
+  g.bezierCurveTo(-w * .9 + b, -L * .7, -w * 1.2, -L * .3, 0, 0); g.fill();
+  g.strokeStyle = "rgba(200,255,180,.6)"; g.lineWidth = 1.6; g.beginPath(); g.moveTo(0, 0);
+  g.quadraticCurveTo(b * .6, -L * .5, b * 1.5, -L * .95); g.stroke(); g.restore();
+}
+function petal(L, w, p, spots, s) {
+  const gr = g.createLinearGradient(0, 0, 0, -L);
+  gr.addColorStop(0, p.gc || p.th); gr.addColorStop(.1, p.th); gr.addColorStop(.38, p.mid);
+  gr.addColorStop(.78, p.tip); gr.addColorStop(1, p.edge || p.tip);
+  g.fillStyle = gr; g.beginPath(); g.moveTo(0, 0);
+  g.bezierCurveTo(w * 1.1, -L * .25, w * .9, -L * .75, 0, -L);
+  g.bezierCurveTo(-w * .9, -L * .75, -w * 1.1, -L * .25, 0, 0); g.fill();
+  if (p.edge) { g.strokeStyle = "rgba(255,226,236,.55)"; g.lineWidth = 2.4; g.stroke(); }
+  g.strokeStyle = p.rib; g.globalAlpha = .6; g.lineWidth = 2.2;
+  g.beginPath(); g.moveTo(0, -L * .06); g.lineTo(0, -L * .88); g.stroke();
+  if (p.gc) { g.strokeStyle = "#a6cf4e"; g.globalAlpha = .9; g.lineWidth = 3.2;
+    g.beginPath(); g.moveTo(0, -L * .02); g.lineTo(0, -L * .26); g.stroke(); }
+  if (p.sp) { g.fillStyle = p.sp; g.globalAlpha = .7;
+    spots.forEach(q => { g.beginPath(); g.arc(q[0] * w * 1.4, -q[1] * L, q[2] * s / 55, 0, 7); g.fill(); }); }
+  g.globalAlpha = 1;
+}
+function flower(f, t) {
+  const sb = cl((f.u - .88) / .12); if (sb <= 0) return;
+  const o = ease(cl((t - f.bs) / f.bd)), eo = easeOut(o), p = PAL[f.c], c = f.p2;
+  g.save(); g.translate(c.x, c.y); g.rotate(f.tang * (1 - o) + f.r0 * o);
+  g.scale(1, .78 + .22 * (1 - o));
+  const L = f.s * (.42 + .58 * o) * sb, w = f.s * (.17 + .17 * o) * sb;
+  [0, 2, 4, 1, 3, 5].forEach(k => {
+    let ph = k * 60; if (ph > 180) ph -= 360;
+    g.save(); g.rotate((ph * Math.PI / 180) * eo + f.jit[k] * o);
+    const inner = k % 2 ? .93 : 1;
+    petal(L * inner, w * inner, p, f.spots, f.s); g.restore();
+  });
+  if (o > .2) {
+    const a = cl((o - .2) / .5);
+    g.fillStyle = "#b5dc58"; g.globalAlpha = .85 * a; g.beginPath(); g.arc(0, 0, f.s * .09 * a, 0, 7); g.fill(); g.globalAlpha = 1;
+    for (let k = 0; k < 7; k++) {
+      const pist = k === 6, ang = pist ? .08 * eo : (k - 2.5) * .27 * eo, len = f.s * (pist ? .66 : .56) * a;
+      g.save(); g.rotate(ang);
+      g.strokeStyle = pist ? "#9cc850" : "#d8dc72"; g.lineWidth = pist ? 3 : 2;
+      g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -len); g.stroke();
+      g.fillStyle = pist ? "#d6e86a" : "#a14d1a"; g.beginPath();
+      pist ? g.arc(0, -len, 4.5, 0, 7) : g.ellipse(0, -len, 3.2, 8 * a + 1, 0, 0, 7); g.fill(); g.restore();
+    }
+  }
+  g.restore();
+}
+function rose(r, t) {
+  const sb = cl((r.u - .88) / .12); if (sb <= 0) return;
+  const o = easeOut(cl((t - r.bs) / r.bd)), R = r.s * 1.1 * (.35 + .65 * o) * sb;
+  const c = r.k ? { o0:"#fcdce4", o1:"#ee9db3", i:["#f4b6c6","#e88aa4","#d4627f","#b84a68"], d:"#a03c58" }
+                : { o0:"#fdeee4", o1:"#f2b8a6", i:["#f7cdbd","#eeaa98","#e08e7e","#c9706a"], d:"#b4605c" };
+  g.save(); g.translate(r.x, r.y); g.rotate(r.rot);
+  g.fillStyle = "#4f9a4a"; g.beginPath(); g.ellipse(0, R * .62, R * .55, R * .3, 0, 0, 7); g.fill();       // green calyx
+  const gd = g.createRadialGradient(0, -R * .15, R * .1, 0, 0, R); gd.addColorStop(0, c.o0); gd.addColorStop(1, c.o1);
+  g.fillStyle = gd; g.beginPath(); g.ellipse(0, 0, R, R * .92, 0, 0, 7); g.fill();                         // outer bowl
+  g.lineCap = "round";
+  for (let i = 0; i < 3; i++) {                                                                            // outer petal creases + light rims
+    g.strokeStyle = c.d; g.globalAlpha = .5; g.lineWidth = 1.8; g.beginPath(); g.arc(0, 0, R * .9, i * 2.1, i * 2.1 + 1.7); g.stroke();
+    g.strokeStyle = "#fff4ee"; g.globalAlpha = .6; g.lineWidth = 2.2; g.beginPath(); g.arc(0, 0, R * .97, i * 2.1 + 1.8, i * 2.1 + 3.4); g.stroke();
+  }
+  g.globalAlpha = 1;
+  for (let i = 0; i < 4; i++) {                                                                            // spiralling inner petals
+    const rr = R * (.74 - i * .15), ox = Math.sin(i * 2.1) * R * .07, oy = Math.cos(i * 1.7) * R * .06;
+    g.fillStyle = c.i[i]; g.beginPath(); g.arc(ox, oy, rr, 0, 7); g.fill();
+    g.strokeStyle = c.d; g.globalAlpha = .55; g.lineWidth = 1.5; g.beginPath(); g.arc(ox, oy, rr, i * 1.3, i * 1.3 + 3.6); g.stroke();
+    g.strokeStyle = "rgba(255,240,235,.7)"; g.lineWidth = 1.4; g.beginPath(); g.arc(ox, oy, rr * .96, i * 1.3 + 3.7, i * 1.3 + 5.3); g.stroke(); g.globalAlpha = 1;
+  }
+  g.strokeStyle = c.d; g.lineWidth = 1.6; g.beginPath();                                                   // centre swirl
+  for (let a = 0; a < 9; a += .4) { const q = R * .04 * a; a ? g.lineTo(Math.cos(a) * q, Math.sin(a) * q) : g.moveTo(0, 0); } g.stroke();
+  g.restore();
+}
+function floret(x, y, r, col, ctr) {                  // five-petal tiny flower with a centre
+  g.fillStyle = col;
+  for (let i = 0; i < 5; i++) { const an = i * 1.2566 + .3; g.beginPath(); g.ellipse(x + Math.cos(an) * r * .55, y + Math.sin(an) * r * .55, r * .55, r * .4, an, 0, 7); g.fill(); }
+  g.fillStyle = ctr; g.beginPath(); g.arc(x, y, r * .28, 0, 7); g.fill();
+}
+function small(b, t) {
+  const a = easeOut(cl((t - b.bs) / 1.4)); if (a <= 0) return;
+  g.save(); g.translate(b.x, b.y); g.lineCap = "round";
+  g.strokeStyle = b.k === "st" ? "#6fae5e" : "#7fbf7a"; g.lineWidth = b.k === "st" ? 2.4 : 1.3;
+  b.segs.forEach(q => { g.beginPath(); g.moveTo(q[0] * a, q[1] * a); g.lineTo(q[2] * a, q[3] * a); g.stroke(); });
+  b.fl.forEach(d => {
+    const x = d[0] * a, y = d[1] * a, r = d[2] * a;
+    if (b.k === "pk") {
+      g.fillStyle = d[3] < .35 ? "#ffdfe8" : d[3] < .7 ? "#f7c6d4" : "#ef9db8"; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+      g.fillStyle = "rgba(255,255,255,.6)"; g.beginPath(); g.arc(x - r * .3, y - r * .3, r * .35, 0, 7); g.fill();
+    } else if (b.k === "st") {
+      g.fillStyle = "#8fc66a"; g.beginPath(); g.arc(x, y, r * .95, 0, 7); g.fill();
+      floret(x, y, r, d[3] < .5 ? "#fff4f8" : "#eadcf6", "#d8e27a"); floret(x, y, r * .55, "#ffffff", "#c9d46a");
+    } else floret(x, y, r, d[3] < .15 ? "#ffe2ec" : "#ffffff", "#e6d27a");
+  });
+  g.restore();
+}
+
+/* ---------- the book ---------- */
+function mkTex(draw) {
+  const c = document.createElement("canvas"); c.width = PW; c.height = PH;
+  const old = g; g = c.getContext("2d"); draw(); g = old; return c;
+}
+const COVER = mkTex(() => {
+  const lg = g.createLinearGradient(0, 0, PW, 0);
+  lg.addColorStop(0, "#4a0b17"); lg.addColorStop(.5, "#8a1c30"); lg.addColorStop(1, "#5a0e1b");
+  g.fillStyle = lg; g.fillRect(0, 0, PW, PH);
+  for (let i = 0; i < 1400; i++) { g.fillStyle = "rgba(0,0,0," + (.1 + rnd() * .15) + ")"; g.fillRect(rnd() * PW, rnd() * PH, 1 + rnd() * 2, 1 + rnd() * 2); }
+  g.fillStyle = "#35070f"; g.fillRect(0, 0, 46, PH);                       // spine
+  g.fillStyle = "#d9b25a"; [80, 104, PH - 108, PH - 84].forEach(y => g.fillRect(0, y, 46, 5));
+  g.fillStyle = "#1f0409"; g.fillRect(46, 0, 5, PH);
+  g.strokeStyle = "#d9b25a"; g.lineWidth = 5; g.strokeRect(84, 38, PW - 84 - 38, PH - 76);
+  g.lineWidth = 2; g.strokeRect(100, 54, PW - 100 - 54, PH - 108);
+  g.fillStyle = "#d9b25a";
+  [[84, 38], [PW - 38, 38], [84, PH - 38], [PW - 38, PH - 38]].forEach(q => { g.beginPath(); g.arc(q[0], q[1], 9, 0, 7); g.fill(); });
+  const cx = (84 + PW - 38) / 2;
+  g.strokeStyle = "#d9b25a"; g.lineWidth = 6; g.beginPath(); g.moveTo(cx, 440); g.quadraticCurveTo(cx + 14, 530, cx, 620); g.stroke();
+  g.lineWidth = 4; [[-1, 520], [1, 560]].forEach(q => { g.beginPath(); g.moveTo(cx, q[1] + 30); g.quadraticCurveTo(cx + q[0] * 70, q[1] - 10, cx + q[0] * 95, q[1] - 70); g.quadraticCurveTo(cx + q[0] * 40, q[1] - 20, cx, q[1] + 30); g.stroke(); });
+  flower({ u: 1, bs: 0, bd: 1, s: 125, c: "gold", p2: { x: cx, y: 300 }, tang: 0, r0: .05, jit: [0, 0, 0, 0, 0, 0], spots: [] }, 9);
+  g.fillStyle = "#d9b25a"; g.fillRect(cx - 120, 660, 240, 3);
+  g.beginPath(); g.moveTo(cx, 650); g.lineTo(cx + 10, 662); g.lineTo(cx, 674); g.lineTo(cx - 10, 662); g.fill();
+});
+const INNER = mkTex(() => {
+  g.fillStyle = "#5a402e"; g.fillRect(0, 0, PW, PH);
+  for (let i = 0; i < 900; i++) { g.fillStyle = "rgba(0,0,0," + (.08 + rnd() * .12) + ")"; g.fillRect(rnd() * PW, rnd() * PH, 1 + rnd() * 2, 1 + rnd() * 2); }
+  g.strokeStyle = "#a88848"; g.lineWidth = 2; g.strokeRect(40, 40, PW - 80, PH - 80);
+});
+function drawBook(th) {                    // th: 0 = closed ... PI = cover fully turned
+  const c = Math.cos(th), s = Math.sin(th), face = th < Math.PI / 2 ? COVER : INNER, N = 48;
+  const al = 1 - cl((th - .78 * Math.PI) / (.22 * Math.PI)); if (al <= 0) return;
+  g.save(); g.globalAlpha = al;
+  const ta = 1 - cl((th - .25) / 1.2);
+  if (ta > 0) {                            // page edges (thickness)
+    g.globalAlpha = al * ta; g.fillStyle = "#e9dcb9";
+    g.fillRect(PX + PW, PY + 8, 9, PH - 8); g.fillRect(PX + 6, PY + PH, PW, 9);
+    g.fillStyle = "rgba(0,0,0,.35)";
+    for (let i = 1; i < 9; i += 2) { g.fillRect(PX + PW + i, PY + 8, 1, PH - 8); g.fillRect(PX + 6, PY + PH + i, PW, 1); }
+    g.globalAlpha = al;
+  }
+  for (let i = 0; i < N; i++) {            // cover as vertical strips = page-turn with perspective
+    const u0 = i / N, u1 = (i + 1) / N, xa = PX + PW * u0 * c, xb = PX + PW * u1 * c;
+    const x = Math.min(xa, xb), w = Math.abs(xb - xa) + .8;
+    const h = PH * (1 + .1 * s * (u0 + u1) / 2), y = PY + PH / 2 - h / 2;
+    g.drawImage(face, u0 * PW, 0, PW / N + 1, PH, x, y, w, h);
+    g.fillStyle = "rgba(0,0,0," + (.45 * s * s) + ")"; g.fillRect(x, y, w, h);
+  }
+  g.restore();
+}
+
+/* ---------- bouquet page ---------- */
+function ribbon(t) {                       // pink bow at the base
+  const e = easeOut(cl((t - 5.4) / 1.4)); if (e <= 0) return;
+  g.save(); g.globalAlpha = e; g.translate(375, 672); g.scale(e, e);
+  g.fillStyle = "#ff9fc2"; g.strokeStyle = "#ff9fc2"; g.lineCap = "round"; g.lineWidth = 15;
+  [-1, 1].forEach(s => { g.save(); g.rotate(s * .5); g.beginPath(); g.ellipse(s * 34, -8, 34, 16, 0, 0, 7); g.fill(); g.restore(); });
+  g.beginPath(); g.moveTo(0, 6); g.quadraticCurveTo(-30, 30, -40, 60); g.stroke();
+  g.beginPath(); g.moveTo(0, 6); g.quadraticCurveTo(30, 30, 45, 56); g.stroke();
+  g.fillStyle = "#ff7fab"; g.beginPath(); g.arc(0, 0, 13, 0, 7); g.fill(); g.restore();
+}
+function bouquet(t) {
+  ALL.forEach(f => { f.u = easeOut(cl((t - f.d0) / 1.9)); stem(f, f.u); });
+  LEAVES.forEach(l => leaf(l, easeOut(cl((t - l.d) / 1.9))));
+  SMALL.filter(b => !b.z).forEach(b => small(b, t));
+  ROSE.forEach(r => rose(r, t));
+  ORDER.forEach(f => flower(f, t));
+  SMALL.filter(b => b.z).forEach(b => small(b, t));
+  ribbon(t);
+  if (t > 3) SPARK.forEach(s => {
+    g.fillStyle = "rgba(255,255,255," + (.55 * (Math.sin(t * 3 + s.p) + 1) / 2 * cl((t - 3) / 2)) + ")";
+    g.beginPath(); g.arc(s.x, s.y, 1.6, 0, 7); g.fill();
+  });
+  const p = easeOut(cl((t - 6.2) / 1.8));   // "Hi, Jhy!" written in from the left
+  if (p > 0) {
+    g.save(); g.beginPath(); g.rect(0, 745, SW * p, 167); g.clip();
+    g.font = '128px "Great Vibes", "Brush Script MT", cursive'; g.textAlign = "center";
+    g.fillStyle = "#ffe0ee"; g.strokeStyle = "#ffe0ee"; g.lineWidth = 2.4; g.lineJoin = "round";
+    g.fillText("Hi, Jhy!", SW / 2, 868); g.strokeText("Hi, Jhy!", SW / 2, 868); g.restore();
+  }
+}
+
+/* ---------- canvas -> ASCII ---------- */
+function toAscii() {
+  const d = g.getImageData(0, 0, SW, SH).data;
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, SW, SH);
+  ctx.font = 'bold 8.5px "Courier New", monospace'; ctx.textBaseline = "alphabetic";
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    let R = 0, G = 0, B = 0, n = 0;
+    for (let j = 1; j < CH; j += 3) for (let i = 1; i < CW; i += 2) {
+      const k = ((r * CH + j) * SW + c * CW + i) * 4; R += d[k]; G += d[k + 1]; B += d[k + 2]; n++;
+    }
+    R /= n; G /= n; B /= n;
+    const l = (.3 * R + .59 * G + .11 * B) / 255; if (l < .04) continue;
+    const ch = RAMP[Math.min(RAMP.length - 1, (Math.pow(l, .8) * 1.1 * RAMP.length) | 0)];
+    const k = Math.min(3, 255 / Math.max(R, G, B, 1));   // keep the hue, push brightness (the character carries the shading)
+    ctx.fillStyle = "rgb(" + Math.min(255, R * k | 0) + "," + Math.min(255, G * k | 0) + "," + Math.min(255, B * k | 0) + ")";
+    ctx.fillText(ch, c * CW, r * CH + CH - 1);
+  }
+}
+function render(tn) {                      // tn = seconds since the book was clicked
+  g.fillStyle = "#000"; g.fillRect(0, 0, SW, SH);
+  if (tn > FT) bouquet(tn - FT);
+  drawBook(Math.PI * ease(cl(tn / FT)));
+  toAscii();
+}
+
+/* ---------- flow: closed book -> click -> turn -> bloom -> click -> close ---------- */
+const hint = document.getElementById("hint");
+let state = "closed", busy = false, raf, start, last = 0;
+const setHint = (txt) => { hint.textContent = txt; hint.classList.add("show"); };
+function tick(now) {
+  const t = (now - start) / 1000;
+  if (now - last >= 33) { last = now; render(Math.min(t, T)); }
+  if (t >= T) { render(T); state = "done"; busy = false; setTimeout(() => setHint("[ click to close the book ]"), 800); return; }
+  raf = requestAnimationFrame(tick);
+}
+function openBook() {
+  busy = true; hint.classList.remove("show");
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { render(T); state = "done"; busy = false; setHint("[ click to close the book ]"); return; }
+  start = performance.now(); last = 0; raf = requestAnimationFrame(tick);
+}
+function closeBook() {
+  busy = true; hint.classList.remove("show"); cv.classList.add("out");
+  setTimeout(() => { render(0); cv.classList.remove("out"); state = "closed"; busy = false; setHint("[ click the book to open ]"); }, 650);
+}
+document.getElementById("card").addEventListener("click", () => {
+  if (busy) return; state === "closed" ? openBook() : closeBook();
+});
+(document.fonts ? document.fonts.load('128px "Great Vibes"', "Hi, Jhy!") : Promise.resolve())
+  .catch(() => {}).then(() => { render(0); setTimeout(() => setHint("[ click the book to open ]"), 600); });
 </script>
 </body>
 </html>
